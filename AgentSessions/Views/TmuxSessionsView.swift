@@ -379,11 +379,13 @@ struct TmuxPreferencesSection: View {
     }
 
     /// The window lives in the app's SwiftUI scenes; Settings is an AppKit window,
-    /// so the main window opens it on our behalf.
+    /// so it uses the opener a SwiftUI window registered. Only when no SwiftUI
+    /// window has appeared yet does the main window open it on our behalf.
     @MainActor
     static func openManagementWindow() {
-        if AppWindowRouter.isAgentSessionsWindowVisible {
-            NotificationCenter.default.post(name: .showTmuxSessionsWindow, object: nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if let open = AppWindowRouter.openTmuxSessionsWindow {
+            open()
         } else {
             AppWindowRouter.showAgentSessionsWindow()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {

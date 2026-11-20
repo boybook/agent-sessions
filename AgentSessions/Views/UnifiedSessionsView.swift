@@ -505,6 +505,7 @@ struct UnifiedSessionsView: View {
     @State private var sessionListToolbarAnchor = SessionListToolbarAnchor()
     @AppStorage(PreferencesKey.Unified.collapsedHierarchyParents) private var collapsedHierarchyParentsRaw: String = ""
     @AppStorage(PreferencesKey.Cockpit.codexActiveSessionsEnabled) private var liveSessionsFeatureEnabled: Bool = true
+    @AppStorage(TmuxIntegration.enabledKey) private var tmuxIntegrationRequested: Bool = false
 	@AppStorage("StripMonochromeMeters") private var stripMonochrome: Bool = false
 	@AppStorage("ModifiedDisplay") private var modifiedDisplayRaw: String = SessionIndexer.ModifiedDisplay.relative.rawValue
 	@AppStorage("AppAppearance") private var appAppearanceRaw: String = AppAppearance.system.rawValue
@@ -2376,6 +2377,7 @@ struct UnifiedSessionsView: View {
         ToolbarItemGroup(placement: .primaryAction) {
             paneToolbarToggles
             quotaMeterToolbarButton
+            tmuxSessionsToolbarButton
         }
 
         ToolbarSpacer(.fixed, placement: .primaryAction)
@@ -2504,6 +2506,7 @@ struct UnifiedSessionsView: View {
     @ViewBuilder
     private var sessionActionControls: some View {
         quotaMeterToolbarButton
+        tmuxSessionsToolbarButton
         selectedSessionToolbarActions
         ToolbarGroupDivider()
         paneToolbarToggles
@@ -2523,6 +2526,19 @@ struct UnifiedSessionsView: View {
             }
             .disabled(!liveSessionsFeatureEnabled)
             .accessibilityLabel(Text("Quota Meter"))
+    }
+
+    /// Shown while the tmux integration is turned on in Settings.
+    @ViewBuilder
+    private var tmuxSessionsToolbarButton: some View {
+        if tmuxIntegrationRequested {
+            ToolbarIconButton(help: "tmux Sessions") { _ in
+                ToolbarIcon(systemName: "rectangle.split.2x2")
+            } action: {
+                openWindow(id: AppWindowRouter.tmuxSessionsWindowIdentifier)
+            }
+            .accessibilityLabel(Text("tmux Sessions"))
+        }
     }
 
     /// Actions on the selected session.

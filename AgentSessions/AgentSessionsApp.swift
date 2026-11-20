@@ -47,6 +47,7 @@ enum AppWindowRouter {
 
     @MainActor static var openAgentSessionsWindow: (() -> Void)?
     @MainActor static var openAgentCockpitWindow: (() -> Void)?
+    @MainActor static var openTmuxSessionsWindow: (() -> Void)?
     @MainActor private static var didAttemptPinnedCockpitLaunchRestore: Bool = false
 
     @MainActor private static func existingWindow(identifier: String) -> NSWindow? {
@@ -1312,6 +1313,9 @@ private struct WindowOpenRegistrationView: View {
                 }
                 AppWindowRouter.openAgentCockpitWindow = {
                     openCockpitWindow()
+                }
+                AppWindowRouter.openTmuxSessionsWindow = {
+                    openWindow(id: AppWindowRouter.tmuxSessionsWindowIdentifier)
                 }
                 AppWindowRouter.maybeRestorePinnedCockpitOnLaunch(openWindow: openCockpitWindow)
             }
