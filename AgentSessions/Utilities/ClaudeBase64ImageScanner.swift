@@ -20,15 +20,27 @@ enum ClaudeBase64ImageScanner {
     static func scanFileWithLineIndexes(at url: URL,
                                         maxMatches: Int = 200,
                                         shouldCancel: () -> Bool = { false }) throws -> [Base64ImageDataURLScanner.LocatedSpan] {
+        try scanLinesWithLineIndexes(at: url, from: .start, maxMatches: maxMatches, shouldCancel: shouldCancel).spans
+    }
+
+    /// `scanFileWithLineIndexes` from `start`, a point an earlier scan returned. All
+    /// state resets at each newline, so a scan resumed there finds exactly what a
+    /// scan from the top would have found in the lines after it.
+    static func scanLinesWithLineIndexes(at url: URL,
+                                         from start: Base64ImageDataURLScanner.ResumePoint,
+                                         maxMatches: Int,
+                                         shouldCancel: () -> Bool = { false }) throws -> (spans: [Base64ImageDataURLScanner.LocatedSpan], end: Base64ImageDataURLScanner.ResumePoint) {
         let chunkSize = 64 * 1024
         let fh = try FileHandle(forReadingFrom: url)
         defer { try? fh.close() }
+        if start.offset > 0 { try fh.seek(toOffset: start.offset) }
+        var end = start
 
         var results: [Base64ImageDataURLScanner.LocatedSpan] = []
         results.reserveCapacity(min(maxMatches, 32))
 
-        var lineIndex = 0
-        var fileOffset: UInt64 = 0
+        var lineIndex = start.lineIndex
+        var fileOffset: UInt64 = start.offset
         var cancelCheckCounter = 0
 
         struct ObjectFrame {
@@ -337,7 +349,7 @@ enum ClaudeBase64ImageScanner {
                 cancelCheckCounter += 1
                 if cancelCheckCounter >= 32_768 {
                     cancelCheckCounter = 0
-                    if shouldCancel() { return results }
+                    if shouldCancel() { return (results, end) }
                 }
 
                 let pos = fileOffset + UInt64(i)
@@ -422,17 +434,20 @@ enum ClaudeBase64ImageScanner {
                 }
 
                 handleNonStringStructuralByte(byte)
+                if byte == 0x0A {
+                    end = Base64ImageDataURLScanner.ResumePoint(offset: pos + 1, lineIndex: lineIndex)
+                }
 
                 // Cap only at a line boundary: a request-log line can name its `type`
                 // after its images, and those spans are dropped when it does.
                 if byte == 0x0A, results.count >= maxMatches {
-                    return Array(results.prefix(maxMatches))
+                    return (Array(results.prefix(maxMatches)), end)
                 }
             }
 
             fileOffset += UInt64(chunk.count)
         }
 
-        return Array(results.prefix(maxMatches))
+        return (Array(results.prefix(maxMatches)), end)
     }
 }

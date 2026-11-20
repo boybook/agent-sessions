@@ -89,8 +89,8 @@ final class ImageBrowserViewModel: ObservableObject {
     @Published private(set) var thumbnails: [String: NSImage] = [:]
     /// Items whose thumbnail could not be made, so the grid stops showing a spinner.
     @Published private(set) var failedThumbnailIDs: Set<String> = []
-    @Published var selectedProject: String? = nil
-    @Published var selectedSources: Set<SessionSource> = []
+    @Published var selectedProject: String? = nil { didSet { cachedScopeSessions = nil } }
+    @Published var selectedSources: Set<SessionSource> = [] { didSet { cachedScopeSessions = nil } }
     @Published var selectedItemID: String? = nil
     @Published private(set) var seedSessionID: String? = nil
 
@@ -98,18 +98,29 @@ final class ImageBrowserViewModel: ObservableObject {
     private let thumbnailCache: ImageBrowserThumbnailCache
 
     private var allSessions: [Session] = [] {
-        didSet { cachedAvailableProjects = nil; cachedAvailableSources = nil }
+        didSet { cachedAvailableProjects = nil; cachedAvailableSources = nil; cachedScopeSessions = nil }
     }
-    /// The filter menus read these on every render; `repoName` stats files.
+    /// The filter menus read these on every render.
     private var cachedAvailableProjects: [String]?
     private var cachedAvailableSources: [SessionSource]?
     private var sessionByKey: [SessionCacheKey: Session] = [:]
+    /// Each session's project, worked out once per session list. `repoName` reads
+    /// event metadata (git branch and remote, parsed from JSON) on every call, and
+    /// filtering used to call it for every session after each session indexed.
+    /// `rowRepoName` is also what the Sessions list groups by.
+    private var projectByKey: [SessionCacheKey: String] = [:]
+    /// Sessions in the current project/agent filter, newest first.
+    private var cachedScopeSessions: [Session]?
+    /// The live session list, read on refresh. Set by the window controller.
+    var sessionsProvider: (() -> [Session]?)?
 
     // Indexed items per source-scoped session key (for incremental updates without resetting from zero)
     private var itemsBySessionKey: [SessionCacheKey: [Item]] = [:]
     private var sessionSignatureBySessionKey: [SessionCacheKey: ImageBrowserFileSignature] = [:]
     private var backgroundTask: Task<Void, Never>?
     private var selectedTask: Task<Void, Never>?
+    /// A refresh asked for while indexing was running; it runs when that ends.
+    private var refreshPending = false
     private var firstThumbnailLogged = false
 
     private nonisolated static let thumbnailMaxPixelSize: Int = 480
@@ -133,15 +144,12 @@ final class ImageBrowserViewModel: ObservableObject {
         }
         byKey[sessionKey(for: seedSession)] = seedSession
         self.sessionByKey = byKey
+        self.projectByKey = Self.projects(for: byKey)
         self.seedSessionID = seedSession.id
         firstThumbnailLogged = false
 
         // Selected session first: filter to its project (if any) and its agent.
-        if let project = seedSession.repoName, !project.isEmpty {
-            selectedProject = project
-        } else {
-            selectedProject = nil
-        }
+        selectedProject = projectByKey[sessionKey(for: seedSession)]
         selectedSources = [seedSession.source]
 
         // Keep previously indexed items; rebuild visible list immediately from what we already have.
@@ -156,16 +164,36 @@ final class ImageBrowserViewModel: ObservableObject {
     }
 
     func onFiltersChanged() {
+        cachedScopeSessions = nil
         recomputeVisibleItems()
+        scheduleBackgroundIndexingIfNeeded()
+    }
+
+    /// Picks up new images: takes the current session list (new sessions, newer
+    /// modification dates) and re-indexes every session in scope whose file
+    /// changed. Filters and selection stay as they are.
+    func refresh() {
+        let latest = sessionsProvider?() ?? allSessions
+        if latest.count != allSessions.count || zip(latest, allSessions).contains(where: { $0.id != $1.id || $0.modifiedAt != $1.modifiedAt }) {
+            allSessions = latest
+            var byKey: [SessionCacheKey: Session] = [:]
+            byKey.reserveCapacity(latest.count)
+            for session in latest where byKey[sessionKey(for: session)] == nil {
+                byKey[sessionKey(for: session)] = session
+            }
+            sessionByKey = byKey
+            projectByKey = Self.projects(for: byKey)
+        }
+        if backgroundTask != nil || selectedTask != nil {
+            refreshPending = true
+            return
+        }
         scheduleBackgroundIndexingIfNeeded()
     }
 
     var availableProjects: [String] {
         if let cachedAvailableProjects { return cachedAvailableProjects }
-        let projects = allSessions
-            .compactMap { $0.repoName?.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        let sorted = Array(Set(projects)).sorted()
+        let sorted = Array(Set(projectByKey.values)).sorted()
         cachedAvailableProjects = sorted
         return sorted
     }
@@ -265,13 +293,14 @@ private extension ImageBrowserViewModel {
             guard let self else { return }
             let seedKey = sessionKey(for: seedSession)
             if itemsBySessionKey[seedKey] != nil,
-               let currentSig = fileSignature(forPath: seedSession.filePath),
+               let currentSig = Self.fileSignature(forPath: seedSession.filePath),
                sessionSignatureBySessionKey[seedKey] == currentSig {
                 recomputeVisibleItems()
                 state = .loaded
                 if selectedItemID == nil, let first = items.first {
                     selectedItemID = first.id
                 }
+                selectedTask = nil
                 scheduleBackgroundIndexingIfNeeded()
                 return
             }
@@ -293,59 +322,100 @@ private extension ImageBrowserViewModel {
                 selectedItemID = first.id
             }
 
+            selectedTask = nil
             scheduleBackgroundIndexingIfNeeded()
         }
     }
 
+    /// Indexes the sessions in scope that are new or whose file changed since they
+    /// were indexed (a session file only changes by growing, so a re-index scans
+    /// just the appended lines). Files are compared off the main actor, and the
+    /// grid is updated at most every 0.3 s rather than once per session.
     func scheduleBackgroundIndexingIfNeeded() {
         backgroundTask?.cancel()
+        refreshPending = false
 
         let scopeSessions = sessionsMatchingCurrentFilters()
-        let missing = scopeSessions.filter { itemsBySessionKey[sessionKey(for: $0)] == nil }
-        guard !missing.isEmpty else {
+        let known = sessionSignatureBySessionKey
+        let missing = Set(scopeSessions.lazy.map { self.sessionKey(for: $0) }.filter { self.itemsBySessionKey[$0] == nil })
+        guard !scopeSessions.isEmpty else {
             state = .loaded
+            backgroundTask = nil
             return
         }
+        // A refresh that only re-checks indexed sessions keeps the grid as it is.
+        if !missing.isEmpty { state = .indexingBackground }
 
-        state = .indexingBackground
         backgroundTask = Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
+            var batch: [(key: SessionCacheKey, items: [Item], signature: ImageBrowserFileSignature)] = []
+            var lastPublish = ContinuousClock.now
             var scanned = 0
-            for session in missing {
+            for session in scopeSessions {
                 if Task.isCancelled { break }
+                let key = SessionCacheKey(source: session.source, id: session.id)
+                if !missing.contains(key), let indexed = known[key],
+                   Self.fileSignature(forPath: session.filePath) == indexed {
+                    continue
+                }
                 let index = await self.indexCache.getOrBuildIndex(for: session, maxMatches: 400, shouldCancel: { Task.isCancelled })
                 if Task.isCancelled { break }
                 let built = await MainActor.run { self.buildItems(for: session, index: index) }
-                await MainActor.run {
-                    let key = self.sessionKey(for: session)
-                    self.itemsBySessionKey[key] = built
-                    self.sessionSignatureBySessionKey[key] = index.signature
-                    self.recomputeVisibleItems()
-                }
+                batch.append((key, built, index.signature))
                 scanned += 1
                 ImageBrowserPerfMetrics.logBackgroundProgress(scannedSessions: scanned, totalSessions: missing.count)
-            }
-            await MainActor.run {
-                if !Task.isCancelled {
-                    self.state = .loaded
+                if lastPublish.duration(to: .now) >= .milliseconds(300) {
+                    let ready = batch
+                    batch = []
+                    lastPublish = .now
+                    await MainActor.run { self.apply(ready) }
                 }
+            }
+            let ready = batch
+            await MainActor.run {
+                self.apply(ready)
+                guard !Task.isCancelled else { return }
+                self.state = .loaded
+                self.backgroundTask = nil
+                if self.refreshPending { self.scheduleBackgroundIndexingIfNeeded() }
             }
         }
     }
 
+    private func apply(_ batch: [(key: SessionCacheKey, items: [Item], signature: ImageBrowserFileSignature)]) {
+        guard !batch.isEmpty else { return }
+        for entry in batch {
+            itemsBySessionKey[entry.key] = entry.items
+            sessionSignatureBySessionKey[entry.key] = entry.signature
+        }
+        recomputeVisibleItems()
+    }
+
+    private static func projects(for sessions: [SessionCacheKey: Session]) -> [SessionCacheKey: String] {
+        var projects: [SessionCacheKey: String] = [:]
+        projects.reserveCapacity(sessions.count)
+        for (key, session) in sessions {
+            if let name = session.rowRepoName?.trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty {
+                projects[key] = name
+            }
+        }
+        return projects
+    }
+
     func sessionsMatchingCurrentFilters() -> [Session] {
+        if let cachedScopeSessions { return cachedScopeSessions }
         let projectFilter = selectedProject?.trimmingCharacters(in: .whitespacesAndNewlines)
         let project = (projectFilter?.isEmpty == false) ? projectFilter : nil
 
         let sources = selectedSources
         if sources.isEmpty { return [] }
-        return allSessions.filter { s in
-            if let project {
-                if s.repoName != project { return false }
-            }
+        let scope = allSessions.filter { s in
             if !sources.contains(s.source) { return false }
+            if let project, projectByKey[sessionKey(for: s)] != project { return false }
             return true
         }.sorted(by: { $0.modifiedAt > $1.modifiedAt })
+        cachedScopeSessions = scope
+        return scope
     }
 
     func recomputeVisibleItems() {
@@ -366,6 +436,8 @@ private extension ImageBrowserViewModel {
             return a.sortOffset > b.sortOffset
         }
 
+        // A refresh that found nothing new must not re-render the grid.
+        guard merged != items else { return }
         items = merged
 
         // Prune thumbnail dictionary to visible items only.
@@ -386,7 +458,7 @@ private extension ImageBrowserViewModel {
 // state. Nothing outside this file calls it; the widened access exists for the test.
 extension ImageBrowserViewModel {
     func buildItems(for session: Session, index: ImageBrowserStoredIndex) -> [Item] {
-        let sessionProject = session.repoName // once per session, not per image
+        let sessionProject = projectByKey[sessionKey(for: session)] ?? session.rowRepoName // once per session, not per image
         switch session.source {
         case .opencode:
             let images = index.openCodeImages ?? []
@@ -416,7 +488,7 @@ extension ImageBrowserViewModel {
                 )
 
                 let fileURL = URL(fileURLWithPath: stored.partFilePath)
-                let fileSignature = fileSignature(forPath: stored.partFilePath)
+                let fileSignature = Self.fileSignature(forPath: stored.partFilePath)
                     ?? ImageBrowserFileSignature(filePath: stored.partFilePath, fileSizeBytes: 0, modifiedAtUnixSeconds: 0)
 
                 let eventIndex = messageToUserEventIndex[stored.messageID] ?? messageToFirstEventIndex[stored.messageID] ?? 0
@@ -457,7 +529,7 @@ extension ImageBrowserViewModel {
                 let eventID = session.id + String(format: "-%04d", att.eventSequenceIndex)
                 let eventIndex = eventIndexByEventID[eventID] ?? 0
 
-                let sig = fileSignature(forPath: att.filePath)
+                let sig = Self.fileSignature(forPath: att.filePath)
                     ?? ImageBrowserFileSignature(filePath: att.filePath, fileSizeBytes: att.fileSizeBytes, modifiedAtUnixSeconds: 0)
                 let url = URL(fileURLWithPath: att.filePath)
 
@@ -487,7 +559,7 @@ extension ImageBrowserViewModel {
 
             for (i, image) in images.enumerated() {
                 let url = URL(fileURLWithPath: image.filePath)
-                let sig = fileSignature(forPath: image.filePath)
+                let sig = Self.fileSignature(forPath: image.filePath)
                     ?? ImageBrowserFileSignature(filePath: image.filePath, fileSizeBytes: image.fileSizeBytes, modifiedAtUnixSeconds: 0)
                 let eventIndex = session.events.indices.contains(0) ? 0 : -1
                 let eventID = session.events.first?.id ?? "\(session.id)-0001"
@@ -596,7 +668,7 @@ extension ImageBrowserViewModel {
 }
 
 private extension ImageBrowserViewModel {
-    func fileSignature(forPath path: String) -> ImageBrowserFileSignature? {
+    nonisolated static func fileSignature(forPath path: String) -> ImageBrowserFileSignature? {
         do {
             // A compressed Codex rollout is signed by its `.jsonl.zst` file, matching
             // `ImageBrowserIndexCache.fileSignature(forPath:)`.

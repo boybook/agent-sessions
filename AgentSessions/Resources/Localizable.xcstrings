@@ -15816,6 +15816,22 @@
         }
       }
     },
+    "Look for new images": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Look for new images"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查找新图片"
+          }
+        }
+      }
+    },
     "Looking for a steward to help keep Agent Sessions reading it correctly when the format moves. One command, a few times a year. No code, nothing shared.": {
       "localizations": {
         "en": {

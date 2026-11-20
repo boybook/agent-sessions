@@ -58,7 +58,24 @@ enum Base64ImageDataURLScanner {
     static func scanFileWithLineIndexes(at url: URL,
                                         maxMatches: Int = 200,
                                         shouldCancel: () -> Bool = { false }) throws -> [LocatedSpan] {
-        try scanInternalWithLineIndexes(at: url, maxMatches: maxMatches, shouldCancel: shouldCancel)
+        try scanInternalWithLineIndexes(at: url, from: .start, maxMatches: maxMatches, shouldCancel: shouldCancel).spans
+    }
+
+    /// Where a line-oriented scan stopped: just past the last newline it read, and
+    /// the line index there. Scanning from it later sees only lines appended since,
+    /// with the same offsets and line indexes a scan from the top would report.
+    struct ResumePoint: Codable, Hashable, Sendable {
+        var offset: UInt64
+        var lineIndex: Int
+        static let start = ResumePoint(offset: 0, lineIndex: 0)
+    }
+
+    /// `scanFileWithLineIndexes` from `start` (a point an earlier scan returned).
+    static func scanLinesWithLineIndexes(at url: URL,
+                                         from start: ResumePoint,
+                                         maxMatches: Int,
+                                         shouldCancel: () -> Bool = { false }) throws -> (spans: [LocatedSpan], end: ResumePoint) {
+        try scanInternalWithLineIndexes(at: url, from: start, maxMatches: maxMatches, shouldCancel: shouldCancel)
     }
 
     /// Best-effort filter to ensure a span is inside a JSON `image_url` field.
@@ -272,11 +289,15 @@ enum Base64ImageDataURLScanner {
     }
 
     private static func scanInternalWithLineIndexes(at url: URL,
+                                                    from start: ResumePoint,
                                                     maxMatches: Int,
-                                                    shouldCancel: () -> Bool) throws -> [LocatedSpan] {
+                                                    shouldCancel: () -> Bool) throws -> (spans: [LocatedSpan], end: ResumePoint) {
         let chunkSize = 64 * 1024
         let fh = try FileHandle(forReadingFrom: url)
         defer { try? fh.close() }
+        if start.offset > 0 { try fh.seek(toOffset: start.offset) }
+        // A newline always ends a candidate, so every newline is a safe place to resume.
+        var end = start
 
         var results: [LocatedSpan] = []
         results.reserveCapacity(min(maxMatches, 32))
@@ -299,8 +320,8 @@ enum Base64ImageDataURLScanner {
         var base64Length: UInt64 = 0
         var mediaType: String = "image"
 
-        var fileOffset: UInt64 = 0
-        var lineIndex = 0
+        var fileOffset: UInt64 = start.offset
+        var lineIndex = start.lineIndex
         var cancelCheckCounter = 0
 
         while true {
@@ -313,13 +334,14 @@ enum Base64ImageDataURLScanner {
                 cancelCheckCounter += 1
                 if cancelCheckCounter >= 32_768 {
                     cancelCheckCounter = 0
-                    if shouldCancel() { return results }
+                    if shouldCancel() { return (results, end) }
                 }
 
                 let pos = fileOffset + UInt64(i)
 
                 if byte == 0x0A {
                     lineIndex += 1
+                    end = ResumePoint(offset: pos + 1, lineIndex: lineIndex)
                 }
 
                 if !inCandidate {
@@ -398,7 +420,7 @@ enum Base64ImageDataURLScanner {
                             )
                         )
                         if results.count >= maxMatches {
-                            return results
+                            return (results, end)
                         }
                     }
 
@@ -417,7 +439,7 @@ enum Base64ImageDataURLScanner {
             fileOffset &+= UInt64(chunk.count)
         }
 
-        return results
+        return (results, end)
     }
 
     private static func isTerminator(_ b: UInt8) -> Bool {

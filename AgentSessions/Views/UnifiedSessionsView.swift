@@ -882,9 +882,7 @@ struct UnifiedSessionsView: View {
 							NSSound.beep()
 							return
 						}
-						let allSessions: [Session]
-						allSessions = unified.allSessions
-						CodexImagesWindowController.shared.show(session: session, allSessions: allSessions)
+						CodexImagesWindowController.shared.show(session: session, unified: unified)
 
 						guard let requestedItemID else { return }
 						DispatchQueue.main.async {
@@ -1805,6 +1803,14 @@ struct UnifiedSessionsView: View {
 	                Text("Refresh to try indexing again.")
 	                    .font(.callout)
 	                    .foregroundStyle(.secondary)
+	                // Which agent failed and why; without it this state cannot be told apart.
+	                if let detail = unified.indexingError?.trimmingCharacters(in: .whitespacesAndNewlines), !detail.isEmpty {
+	                    Text(verbatim: detail)
+	                        .font(.caption)
+	                        .foregroundStyle(.secondary)
+	                        .lineLimit(4)
+	                        .textSelection(.enabled)
+	                }
 	            case .filtered:
 	                Image(systemName: "line.3.horizontal.decrease.circle")
 	                    .font(.title2)
@@ -2984,7 +2990,7 @@ struct UnifiedSessionsView: View {
             }
             return
         }
-        CodexImagesWindowController.shared.show(session: session, allSessions: unified.allSessions)
+        CodexImagesWindowController.shared.show(session: session, unified: unified)
     }
 
     /// Every resume coordinator returns a result carrying a user-facing error

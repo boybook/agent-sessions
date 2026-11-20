@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Combine
 
 @MainActor
 final class CodexImagesWindowController: NSObject, NSWindowDelegate {
@@ -12,10 +13,22 @@ final class CodexImagesWindowController: NSObject, NSWindowDelegate {
     private var distributedObserver: NSObjectProtocol?
     private var defaultsObserver: NSObjectProtocol?
     private var lastAppAppearanceRaw: String = UserDefaults.standard.string(forKey: "AppAppearance") ?? AppAppearance.system.rawValue
+    /// New and changed sessions from the index while the window is open.
+    private var sessionsSubscription: AnyCancellable?
+    /// Re-checks the session files in scope while the window is on screen, so
+    /// images an agent adds show up without reopening the window.
+    private var refreshTimer: Timer?
+    private static let refreshInterval: TimeInterval = 5
 
-    func show(session: Session, allSessions: [Session]) {
+    func show(session: Session, unified: UnifiedSessionIndexer) {
         currentSession = session
-        viewModel.updateSessions(allSessions: allSessions, seedSession: session)
+        viewModel.sessionsProvider = { [weak unified] in unified?.allSessions }
+        viewModel.updateSessions(allSessions: unified.allSessions, seedSession: session)
+        sessionsSubscription = unified.$allSessions
+            .dropFirst()
+            .throttle(for: .seconds(2), scheduler: RunLoop.main, latest: true)
+            .sink { [weak self] _ in self?.viewModel.refresh() }
+        startRefreshTimer()
         let wrapped = AnyView(CodexImagesWindowRoot(viewModel: viewModel))
 
         if let win = window, let hv = hostingView {
@@ -88,6 +101,9 @@ final class CodexImagesWindowController: NSObject, NSWindowDelegate {
             window = nil
             hostingView = nil
             currentSession = nil
+            sessionsSubscription = nil
+            refreshTimer?.invalidate()
+            refreshTimer = nil
             if let o = distributedObserver { DistributedNotificationCenter.default().removeObserver(o) }
             distributedObserver = nil
             if let o = defaultsObserver { NotificationCenter.default.removeObserver(o) }
@@ -97,6 +113,19 @@ final class CodexImagesWindowController: NSObject, NSWindowDelegate {
 
     func sendToBack() {
         window?.orderBack(nil)
+    }
+
+    private func startRefreshTimer() {
+        refreshTimer?.invalidate()
+        let timer = Timer(timeInterval: Self.refreshInterval, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, let window = self.window, window.occlusionState.contains(.visible) else { return }
+                self.viewModel.refresh()
+            }
+        }
+        timer.tolerance = 1
+        RunLoop.main.add(timer, forMode: .common)
+        refreshTimer = timer
     }
 }
 

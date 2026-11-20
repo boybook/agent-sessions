@@ -43,6 +43,8 @@ struct ImageBrowserStoredIndex: Codable, Sendable {
     let copilotAttachments: [ImageBrowserStoredCopilotAttachment]?
     let antigravityImages: [ImageBrowserStoredAntigravityImage]?
     let createdAtUnixSeconds: Int64
+    /// How far a line scan got, so a session that grew can be scanned from there.
+    var scannedThrough: Base64ImageDataURLScanner.ResumePoint? = nil
 }
 
 actor ImageBrowserIndexCache {
@@ -106,8 +108,25 @@ actor ImageBrowserIndexCache {
 
         switch session.source {
         case .codex, .claude, .openclaw, .grok, .kimi, .pi, .hermes, .cursor:
+            // Session logs only grow. When this one grew since it was last scanned in
+            // place, scan only the lines appended since. Spans at or past the resume
+            // point (in a line that was still being written) are dropped and found
+            // again by the new scan.
+            let resumeFrom: (previous: ImageBrowserStoredIndex, point: Base64ImageDataURLScanner.ResumePoint)? = {
+                guard session.source != .openclaw, scanURL?.path == session.filePath,
+                      let previous = loadStoredIndex(forPath: session.filePath),
+                      let point = previous.scannedThrough,
+                      previous.signature.filePath == signature.filePath,
+                      signature.fileSizeBytes >= previous.signature.fileSizeBytes,
+                      Int64(point.offset) <= signature.fileSizeBytes else { return nil }
+                return (previous, point)
+            }()
+            let start = resumeFrom?.point ?? .start
+            let keptSpans = resumeFrom?.previous.spans.filter { $0.startOffset < start.offset } ?? []
+            let remainingMatches = max(0, maxMatches - keptSpans.count)
+            var scannedThrough: Base64ImageDataURLScanner.ResumePoint? = resumeFrom?.point
             let located: [Base64ImageDataURLScanner.LocatedSpan] = {
-                guard scanURL != nil else { return [] }
+                guard scanURL != nil, remainingMatches > 0 else { return [] }
                 do {
                     switch session.source {
                     case .codex, .grok, .kimi, .pi, .hermes, .cursor:
@@ -123,9 +142,13 @@ actor ImageBrowserIndexCache {
                         // confirm the shape against. If one of them references images
                         // by path or https URL instead, this scan finds nothing and
                         // that provider needs its own reader rather than this arm.
-                        return try Base64ImageDataURLScanner.scanFileWithLineIndexes(at: url, maxMatches: maxMatches, shouldCancel: shouldCancel)
+                        let scan = try Base64ImageDataURLScanner.scanLinesWithLineIndexes(at: url, from: start, maxMatches: remainingMatches, shouldCancel: shouldCancel)
+                        scannedThrough = scan.end
+                        return scan.spans
                     case .claude:
-                        return try ClaudeBase64ImageScanner.scanFileWithLineIndexes(at: url, maxMatches: maxMatches, shouldCancel: shouldCancel)
+                        let scan = try ClaudeBase64ImageScanner.scanLinesWithLineIndexes(at: url, from: start, maxMatches: remainingMatches, shouldCancel: shouldCancel)
+                        scannedThrough = scan.end
+                        return scan.spans
                     case .openclaw:
                         return try OpenClawBase64ImageScanner.scanFileWithLineIndexes(at: url, maxMatches: maxMatches, shouldCancel: shouldCancel)
                     case .antigravity, .opencode, .copilot, .droid, .qwen, .devin, .fx, .cline, .deepseekHarness:
@@ -165,7 +188,7 @@ actor ImageBrowserIndexCache {
                 }
             }
 
-            let spans: [ImageBrowserStoredSpan] = filtered.map { item in
+            let spans: [ImageBrowserStoredSpan] = keptSpans + filtered.map { item in
                 let span = item.span
                 return ImageBrowserStoredSpan(
                     startOffset: span.startOffset,
@@ -178,12 +201,15 @@ actor ImageBrowserIndexCache {
                 )
             }
 
+            // A cancelled scan stops early; its index must not claim the whole file.
+            if shouldCancel() { return emptyIndex(for: session) }
             let built = ImageBrowserStoredIndex(signature: signature,
                                                 spans: spans,
                                                 openCodeImages: nil,
                                                 copilotAttachments: nil,
                                                 antigravityImages: nil,
-                                                createdAtUnixSeconds: createdAt)
+                                                createdAtUnixSeconds: createdAt,
+                                                scannedThrough: scannedThrough)
             saveIndex(built, forPath: session.filePath)
             return built
 
@@ -296,6 +322,13 @@ actor ImageBrowserIndexCache {
             return built
         }
 
+    }
+
+    /// The stored index for `filePath` whatever its signature, for resuming a scan.
+    func loadStoredIndex(forPath filePath: String) -> ImageBrowserStoredIndex? {
+        let url = indexURL(forPath: filePath)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(ImageBrowserStoredIndex.self, from: data)
     }
 
     func saveIndex(_ index: ImageBrowserStoredIndex, forPath filePath: String) {

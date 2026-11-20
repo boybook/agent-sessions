@@ -422,6 +422,13 @@ struct CodexSessionImagesGalleryView: View {
         ToolbarItemGroup(placement: .navigation) {
             projectFilterMenu
             agentFilterMenu
+            Button {
+                viewModel.refresh()
+            } label: {
+                Label("Refresh", systemImage: "arrow.clockwise")
+            }
+            .keyboardShortcut("r", modifiers: .command)
+            .help("Look for new images")
         }
 
         ToolbarItemGroup(placement: .primaryAction) {
