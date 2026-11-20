@@ -68,6 +68,8 @@ enum NewSessionLauncher {
             try await AgentTerminalLauncher.launchInWarp(shellCommand: core, cwd: directory.path, kind: .warp)
         case .warpPreview:
             try await AgentTerminalLauncher.launchInWarp(shellCommand: core, cwd: directory.path, kind: .warpPreview)
+        case .macterm:
+            try await AgentTerminalLauncher.launchInMacterm(shellCommand: core, cwd: directory.path)
         case .terminalApp, .unknown:
             try AgentTerminalLauncher.launchInTerminal(shellCommand: shellCommand, domain: "NewSessionLauncher")
         }
