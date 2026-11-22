@@ -706,17 +706,10 @@ struct CodexSessionImagesGalleryView: View {
     private func previewArea(item: ImageBrowserViewModel.Item) -> some View {
         ZStack {
             if let img = previewImage ?? viewModel.thumbnails[item.id] {
-                // Fit the pane, but never past the full preview's own size: a
-                // small screenshot blown up to the pane only blurs. (The grid
-                // thumbnail stand-in is sized like the image it stands for.)
-                let cap = previewImage?.size
-                Image(nsImage: img)
-                    .resizable()
-                    .interpolation(.high)
-                    .scaledToFit()
-                    .frame(maxWidth: cap?.width, maxHeight: cap?.height)
-                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                    .padding(20)
+                // Pinch to zoom and rotate as in Preview. It fits the pane, but
+                // never past the full preview's own size: a small screenshot blown
+                // up to the pane only blurs. The grid thumbnail stand-in may fill it.
+                ZoomableImageView(image: img, itemID: item.id, allowsUpscaleToFit: previewImage == nil)
             } else if let err = previewError {
                 ContentUnavailableView(err, systemImage: "photo")
             }
