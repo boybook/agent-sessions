@@ -111,6 +111,36 @@ final class ImageBrowserIncrementalScanTests: XCTestCase {
         XCTAssertEqual(viewModel.state, .loaded)
     }
 
+    /// Claude Code writes `media_type` after `data`. The image must still carry its
+    /// type, or Preview is handed a `.img` file it cannot open.
+    func testClaudeMediaTypeAfterDataIsRead() async throws {
+        let line = #"{"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","data":"\#(payload)","media_type":"image/jpeg"}}]}}"#
+        let url = try tempFile(line + "\n")
+        defer { try? FileManager.default.removeItem(at: url) }
+
+        let spans = try ClaudeBase64ImageScanner.scanFileWithLineIndexes(at: url, maxMatches: 10)
+        XCTAssertEqual(spans.map(\.span.mediaType), ["image/jpeg"])
+
+        // An index an earlier build saved with the bare "image" is rebuilt.
+        let cacheRoot = FileManager.default.temporaryDirectory.appendingPathComponent("image-index-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: cacheRoot) }
+        let session = Session(id: "s", source: .claude, startTime: nil, endTime: nil, model: nil,
+                              filePath: url.path, eventCount: 0, events: [])
+        let cache = ImageBrowserIndexCache(cacheRootOverride: cacheRoot)
+        var stale = await cache.getOrBuildIndex(for: session, maxMatches: 10)
+        XCTAssertEqual(stale.spans.map(\.mediaType), ["image/jpeg"])
+        stale = ImageBrowserStoredIndex(signature: stale.signature,
+                                        spans: stale.spans.map { ImageBrowserStoredSpan(startOffset: $0.startOffset, endOffset: $0.endOffset,
+                                                                                         mediaType: "image",
+                                                                                         base64PayloadOffset: $0.base64PayloadOffset,
+                                                                                         base64PayloadLength: $0.base64PayloadLength,
+                                                                                         approxBytes: $0.approxBytes, lineIndex: $0.lineIndex) },
+                                        openCodeImages: nil, copilotAttachments: nil, antigravityImages: nil,
+                                        createdAtUnixSeconds: stale.createdAtUnixSeconds, scannedThrough: stale.scannedThrough)
+        XCTAssertTrue(ImageBrowserIndexCache.hasUntypedClaudeSpans(stale, source: .claude))
+        XCTAssertFalse(ImageBrowserIndexCache.hasUntypedClaudeSpans(stale, source: .codex))
+    }
+
     @MainActor
     private func waitUntil(timeout: TimeInterval = 5, _ condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)

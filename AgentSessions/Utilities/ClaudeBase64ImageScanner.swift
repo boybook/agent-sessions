@@ -49,6 +49,9 @@ enum ClaudeBase64ImageScanner {
             var isImage: Bool = false
             var isBase64Source: Bool = false
             var mediaType: String? = nil
+            /// The span recorded from this object's `data`, by start offset. Claude Code
+            /// writes `media_type` after `data`, so the type is filled in when the object closes.
+            var recordedSpanStart: UInt64? = nil
         }
 
         enum Container {
@@ -207,6 +210,7 @@ enum ClaudeBase64ImageScanner {
                                     approxBytes: approxBytes
                                 )
                                 results.append(.init(span: span, lineIndex: lineIndex))
+                                frame.recordedSpanStart = start
                             }
                         }
                     }
@@ -285,7 +289,19 @@ enum ClaudeBase64ImageScanner {
                 return
             }
             if byte == 0x7D { // '}'
-                if !stack.isEmpty { _ = stack.popLast() }
+                if case .object(let frame)? = stack.popLast(),
+                   let start = frame.recordedSpanStart, let media = frame.mediaType,
+                   let last = results.last, last.span.startOffset == start, last.span.mediaType != media {
+                    let span = last.span
+                    results[results.count - 1] = .init(
+                        span: Base64ImageDataURLScanner.Span(startOffset: span.startOffset,
+                                                             endOffset: span.endOffset,
+                                                             mediaType: media,
+                                                             base64PayloadOffset: span.base64PayloadOffset,
+                                                             base64PayloadLength: span.base64PayloadLength,
+                                                             approxBytes: span.approxBytes),
+                        lineIndex: last.lineIndex)
+                }
                 return
             }
             if byte == 0x5B { // '['

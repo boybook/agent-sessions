@@ -45,6 +45,8 @@ struct ImageBrowserStoredIndex: Codable, Sendable {
     let createdAtUnixSeconds: Int64
     /// How far a line scan got, so a session that grew can be scanned from there.
     var scannedThrough: Base64ImageDataURLScanner.ResumePoint? = nil
+    /// Built by a scanner that reads a Claude image's `media_type` after its `data`.
+    var mediaTypeAfterData: Bool? = nil
 }
 
 actor ImageBrowserIndexCache {
@@ -68,6 +70,7 @@ actor ImageBrowserIndexCache {
             let data = try Data(contentsOf: url)
             let decoded = try JSONDecoder().decode(ImageBrowserStoredIndex.self, from: data)
             guard decoded.signature == signature else { return nil }
+            if Self.hasUntypedClaudeSpans(decoded, source: session.source) { return nil }
             // Migration/bugfix: early OpenClaw builds cached an empty index because they only scanned for `data:image/...`.
             // If we have a valid cache but it contains zero spans and the session file contains user images, rebuild.
             if session.source == .openclaw, decoded.spans.isEmpty {
@@ -115,6 +118,7 @@ actor ImageBrowserIndexCache {
             let resumeFrom: (previous: ImageBrowserStoredIndex, point: Base64ImageDataURLScanner.ResumePoint)? = {
                 guard session.source != .openclaw, scanURL?.path == session.filePath,
                       let previous = loadStoredIndex(forPath: session.filePath),
+                      !Self.hasUntypedClaudeSpans(previous, source: session.source),
                       let point = previous.scannedThrough,
                       previous.signature.filePath == signature.filePath,
                       signature.fileSizeBytes >= previous.signature.fileSizeBytes,
@@ -209,7 +213,8 @@ actor ImageBrowserIndexCache {
                                                 copilotAttachments: nil,
                                                 antigravityImages: nil,
                                                 createdAtUnixSeconds: createdAt,
-                                                scannedThrough: scannedThrough)
+                                                scannedThrough: scannedThrough,
+                                                mediaTypeAfterData: true)
             saveIndex(built, forPath: session.filePath)
             return built
 
@@ -322,6 +327,13 @@ actor ImageBrowserIndexCache {
             return built
         }
 
+    }
+
+    /// Earlier builds read Claude images before their `media_type` (Claude Code
+    /// writes it after `data`) and stored the bare "image"; such an index is rebuilt
+    /// so the image opens and saves with its real type.
+    static func hasUntypedClaudeSpans(_ index: ImageBrowserStoredIndex, source: SessionSource) -> Bool {
+        source == .claude && index.mediaTypeAfterData != true && index.spans.contains { !$0.mediaType.contains("/") }
     }
 
     /// The stored index for `filePath` whatever its signature, for resuming a scan.
