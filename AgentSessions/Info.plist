@@ -31,17 +31,12 @@
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<!-- Sparkle 2 Update Configuration -->
-	<key>SUFeedURL</key>
-	<string>https://jazzyalex.github.io/agent-sessions/appcast.xml</string>
-	<key>SUPublicEDKey</key>
-	<string>IxXWh+jLs25J3FiI4BDhurpau1yHNIK2z33NxJqR4Bc=</string>
+	<!-- Fork build: automatic updates are disabled on purpose. This self-maintained -->
+	<!-- fork must never be updated from the community appcast, so no feed or -->
+	<!-- public key is configured and both automatic settings are off. -->
 	<key>SUEnableAutomaticChecks</key>
-	<true/>
-	<key>SUScheduledCheckInterval</key>
-	<integer>86400</integer>
+	<false/>
 	<key>SUAutomaticallyUpdate</key>
-	<true/>
-	<key>SUShowReleaseNotes</key>
-	<true/>
+	<false/>
 </dict>
 </plist>
