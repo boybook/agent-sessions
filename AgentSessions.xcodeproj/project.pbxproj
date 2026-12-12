@@ -516,6 +516,7 @@
 		B000001C2A0A00010000000A /* JSONLReader.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000011BA0A000100000001 /* JSONLReader.swift */; };
 		B000001C2A0A00010000000B /* PrettyJSON.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000011CA0A000100000001 /* PrettyJSON.swift */; };
 		B000001C2A0A00010000000C /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = B0000011DA0A000100000001 /* Assets.xcassets */; };
+		A1C0DE5E0000000000000002 /* AppIcon.icon in Resources */ = {isa = PBXBuildFile; fileRef = A1C0DE5E0000000000000001 /* AppIcon.icon */; };
 		B000001C2A0A00010000000D /* SessionParserTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0000011FA0A000100000001 /* SessionParserTests.swift */; };
 		B000001C2A0A00010000000E /* session_simple.jsonl in Resources */ = {isa = PBXBuildFile; fileRef = B00000121A0A000100000001 /* session_simple.jsonl */; };
 		B000001C2A0A00010000000F /* session_toolcall.jsonl in Resources */ = {isa = PBXBuildFile; fileRef = B00000122A0A000100000001 /* session_toolcall.jsonl */; };
@@ -1297,6 +1298,7 @@
 		B0000011BA0A000100000001 /* JSONLReader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = JSONLReader.swift; path = AgentSessions/Utilities/JSONLReader.swift; sourceTree = SOURCE_ROOT; };
 		B0000011CA0A000100000001 /* PrettyJSON.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PrettyJSON.swift; path = AgentSessions/Utilities/PrettyJSON.swift; sourceTree = SOURCE_ROOT; };
 		B0000011DA0A000100000001 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = AgentSessions/Assets.xcassets; sourceTree = SOURCE_ROOT; };
+		A1C0DE5E0000000000000001 /* AppIcon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = AppIcon.icon; path = AgentSessions/AppIcon.icon; sourceTree = SOURCE_ROOT; };
 		B0000011EA0A000100000001 /* AgentSessionsTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = AgentSessionsTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		B0000011FA0A000100000001 /* SessionParserTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SessionParserTests.swift; path = AgentSessionsTests/SessionParserTests.swift; sourceTree = SOURCE_ROOT; };
 		B00000120A0A000100000001 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = AgentSessionsTests/Info.plist; sourceTree = SOURCE_ROOT; };
@@ -2238,6 +2240,7 @@
 				B00000110A0A000100000001 /* Info.plist */,
 				B00000140A0A000100000001 /* AgentSessions.entitlements */,
 				B0000011DA0A000100000001 /* Assets.xcassets */,
+				A1C0DE5E0000000000000001 /* AppIcon.icon */,
 				B0000012AA0A000100000001 /* Model */,
 				B0000012BA0A000100000001 /* Services */,
 				B0000012CA0A000100000001 /* Utilities */,
@@ -3185,6 +3188,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				B000001C2A0A00010000000C /* Assets.xcassets in Resources */,
+				A1C0DE5E0000000000000002 /* AppIcon.icon in Resources */,
 				CLC000010000000000000003 /* claude_usage_capture.sh in Resources */,
 				C0DEXRESC0FFEE0000000001 /* codex_status_capture.sh in Resources */,
 				49F8DCDF282DDE696E9C2694 /* Localizable.xcstrings in Resources */,
